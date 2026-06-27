@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>GenSan Flood Early Warning</title>
+<meta name="description" content="Live flood early warning for General Santos City — barangay risk levels driven by live rainfall." />
+<meta name="theme-color" content="#122231" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="icon.svg" type="image/svg+xml" />
+
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+
+<style>
+  :root{
+    --ink:#16222e; --ink-2:#42566a; --ink-3:#7d8da0;
+    --paper:#f4f6f8; --card:#ffffff; --line:#dde4ea;
+    --slate:#122231; --slate-2:#1c3242;
+    --g:#1b8a3a; --y:#f2b600; --o:#e8730c; --r:#d4302f; --blue:#3f7cc0;
+    --radius:14px;
+    --mono:"JetBrains Mono",ui-monospace,monospace;
+    --sans:"Inter",system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{font-family:var(--sans);color:var(--ink);background:var(--paper);line-height:1.5;-webkit-font-smoothing:antialiased}
+  a{color:inherit}
+  button{font-family:inherit;cursor:pointer}
+  :focus-visible{outline:3px solid #2b6cb0;outline-offset:2px;border-radius:6px}
+  .eyebrow{font-family:var(--mono);font-size:.7rem;letter-spacing:.13em;text-transform:uppercase;color:var(--ink-3)}
+  .mono{font-family:var(--mono)}
+
+  /* ---------- top bar ---------- */
+  header.topbar{background:var(--slate);color:#fff;display:flex;align-items:center;gap:16px;
+    padding:10px 18px;flex-wrap:wrap;position:sticky;top:0;z-index:20}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em}
+  .brand .seal{width:30px;height:30px;border-radius:7px;background:#fff;display:grid;place-items:center;flex:none}
+  .brand small{display:block;font-weight:400;font-size:.68rem;color:#9fb3c4;letter-spacing:.02em}
+  .topbar .spacer{flex:1}
+  .live-dot{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:.72rem;color:#bcd0e0}
+  .live-dot i{width:8px;height:8px;border-radius:50%;background:#46d27a;box-shadow:0 0 0 0 rgba(70,210,122,.6)}
+  @media (prefers-reduced-motion: no-preference){.live-dot i{animation:pulse 2.4s infinite}}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(70,210,122,.55)}70%{box-shadow:0 0 0 7px rgba(70,210,122,0)}100%{box-shadow:0 0 0 0 rgba(70,210,122,0)}}
+  .seg{display:inline-flex;background:var(--slate-2);border-radius:9px;padding:3px}
+  .seg button{background:none;border:0;color:#9fb3c4;padding:6px 12px;border-radius:7px;font-size:.82rem;font-weight:600}
+  .seg button[aria-pressed="true"]{background:#fff;color:var(--slate)}
+  .lang button{font-family:var(--mono);font-size:.74rem}
+
+  /* ---------- hero (live alert band) ---------- */
+  .hero{padding:22px 18px 26px;position:relative;overflow:hidden;transition:background .5s ease;border-bottom:1px solid rgba(0,0,0,.08)}
+  .hero.green{background:var(--g)} .hero.yellow{background:var(--y)} .hero.orange{background:var(--o)} .hero.red{background:var(--r)}
+  .hero, .hero.green, .hero.orange, .hero.red{color:#fff}
+  .hero.yellow{color:#3a2c00}
+  .hero .wrap{max-width:1180px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 28px}
+  .hero .level{font-size:clamp(2.1rem,6vw,3.3rem);font-weight:800;letter-spacing:-.02em;line-height:1}
+  .hero .desc{font-size:clamp(1rem,2.4vw,1.25rem);font-weight:500;max-width:48ch;margin-top:6px}
+  .hero .readouts{display:flex;gap:22px;margin-left:auto;font-family:var(--mono)}
+  .hero .ro b{display:block;font-size:1.4rem;font-weight:600;line-height:1.1}
+  .hero .ro span{font-size:.66rem;letter-spacing:.1em;text-transform:uppercase;opacity:.8}
+  .hero .scan{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(255,255,255,.55)}
+  @media (prefers-reduced-motion: no-preference){.hero .scan.tick{animation:scan 1s ease-out}}
+  @keyframes scan{from{transform:translateX(-100%)}to{transform:translateX(0)}}
+  .sim-flag{display:none;margin-top:10px;font-family:var(--mono);font-size:.72rem;font-weight:600;
+    background:rgba(0,0,0,.25);color:#fff;padding:4px 9px;border-radius:6px}
+  .sim-on .sim-flag{display:inline-block}
+
+  /* ---------- layout ---------- */
+  main{max-width:1180px;margin:0 auto;padding:18px;display:grid;grid-template-columns:1fr 392px;gap:18px;align-items:start}
+  @media (max-width:920px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+  .card h2{margin:0 0 2px;font-size:1.02rem;font-weight:700}
+  .card .sub{font-size:.82rem;color:var(--ink-2);margin:0 0 12px}
+
+  #map{height:62vh;min-height:440px;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line)}
+  @media (max-width:920px){#map{height:52vh;min-height:340px}}
+  .maplibregl-popup-content{font-family:var(--sans);border-radius:10px;padding:12px 14px}
+  .pop b{display:block;font-size:.95rem} .pop .lvl{font-weight:700;margin-top:4px}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:.78rem;color:var(--ink-2)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .legend i{width:13px;height:13px;border-radius:3px;display:inline-block}
+
+  /* forecast bars */
+  .bars{display:flex;align-items:flex-end;gap:3px;height:84px;margin-top:4px}
+  .bars .b{flex:1;background:var(--line);border-radius:3px 3px 0 0;min-height:2px;position:relative}
+  .bars .b > i{position:absolute;left:0;right:0;bottom:0;border-radius:3px 3px 0 0}
+  .axis{display:flex;justify-content:space-between;font-family:var(--mono);font-size:.64rem;color:var(--ink-3);margin-top:5px}
+
+  /* barangay grid */
+  .brgy{display:flex;flex-direction:column;gap:7px;margin-top:4px}
+  .chip{display:flex;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--line);
+    border-left-width:5px;border-radius:9px;background:#fff;text-align:left;width:100%}
+  .chip:hover{border-color:var(--ink-3)}
+  .chip .nm{font-weight:600;font-size:.9rem}
+  .chip .tier{font-size:.68rem;color:var(--ink-3);font-family:var(--mono)}
+  .chip .rt{margin-left:auto;font-family:var(--mono);font-size:.78rem;text-align:right}
+  .chip .lw{font-weight:700;font-size:.72rem;font-family:var(--mono);letter-spacing:.04em}
+  .chip.green{border-left-color:var(--g)} .chip.green .lw{color:var(--g)}
+  .chip.yellow{border-left-color:var(--y)} .chip.yellow .lw{color:#b88a00}
+  .chip.orange{border-left-color:var(--o)} .chip.orange .lw{color:var(--o)}
+  .chip.red{border-left-color:var(--r)} .chip.red .lw{color:var(--r)}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;
+    border:0;border-radius:10px;padding:13px;font-weight:600;font-size:.95rem}
+  .btn.primary{background:var(--slate);color:#fff}
+  .btn.report{background:var(--r);color:#fff}
+  .btn.ghost{background:#eef2f6;color:var(--ink);border:1px solid var(--line)}
+  .btn:active{transform:translateY(1px)}
+
+  .note{font-size:.74rem;color:var(--ink-3);margin-top:10px;line-height:1.45}
+  .stale{display:none;background:#fff4e0;border:1px solid #f0d29a;color:#7a4e00;
+    padding:8px 12px;border-radius:9px;font-size:.8rem;margin:0 18px}
+  .is-stale .stale{display:block}
+
+  /* DRRMO panels (hidden until view switch) */
+  .drrmo{display:none}
+  body.view-drrmo .public{display:none}
+  body.view-drrmo .drrmo{display:block}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  label.fld{display:block;font-size:.78rem;font-weight:600;color:var(--ink-2);margin:10px 0 4px}
+  select,input[type=text],textarea,input[type=range]{width:100%;font-family:var(--sans);font-size:.9rem;
+    border:1px solid var(--line);border-radius:9px;padding:9px}
+  textarea{resize:vertical;min-height:54px}
+  .sensor{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:.85rem}
+  .sensor:last-child{border-bottom:0}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .dot.ok{background:var(--g)} .dot.warn{background:var(--o)} .dot.off{background:var(--ink-3)}
+  .sensor .ls{margin-left:auto;font-family:var(--mono);font-size:.72rem;color:var(--ink-3)}
+  .log{font-family:var(--mono);font-size:.74rem;color:var(--ink-2);max-height:160px;overflow:auto}
+  .log div{padding:5px 0;border-bottom:1px dashed var(--line)}
+  .switch{display:flex;align-items:center;gap:10px;font-size:.85rem;margin-top:4px}
+  .switch input{width:auto}
+
+  /* modal */
+  .modal{position:fixed;inset:0;background:rgba(15,25,35,.5);display:none;place-items:center;z-index:50;padding:16px}
+  .modal.open{display:grid}
+  .modal .box{background:#fff;border-radius:16px;padding:20px;max-width:420px;width:100%}
+  .modal h3{margin:0 0 4px}
+  .depths{display:flex;gap:8px;margin-top:6px}
+  .depths button{flex:1;border:1px solid var(--line);background:#fff;border-radius:9px;padding:10px;font-weight:600;font-size:.82rem}
+  .depths button[aria-pressed="true"]{border-color:var(--slate);background:#eef2f6}
+
+  footer{max-width:1180px;margin:0 auto;padding:6px 18px 40px;color:var(--ink-3);font-size:.74rem}
+  footer b{color:var(--ink-2)}
+</style>
+</head>
+<body class="view-public">
+
+<header class="topbar">
+  <div class="brand">
+    <span class="seal" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 3c4 5 6 8 6 11a6 6 0 1 1-12 0c0-3 2-6 6-11Z" fill="#3f7cc0"/></svg>
+    </span>
+    <span>GenSan Flood Watch<small>City DRRMO · early warning</small></span>
+  </div>
+  <div class="spacer"></div>
+  <div class="lang seg" role="group" aria-label="Language">
+    <button data-lang="fil" aria-pressed="true">FIL</button>
+    <button data-lang="ceb" aria-pressed="false">CEB</button>
+    <button data-lang="en" aria-pressed="false">EN</button>
+  </div>
+  <div class="seg" role="group" aria-label="View">
+    <button id="vPublic" aria-pressed="true">Public</button>
+    <button id="vDrrmo" aria-pressed="false">DRRMO</button>
+  </div>
+  <span class="live-dot"><i></i><span id="updated">connecting…</span></span>
+</header>
+
+<section class="hero green" id="hero" aria-live="polite">
+  <div class="wrap">
+    <div>
+      <div class="eyebrow" style="color:inherit;opacity:.85" id="heroKicker">Citywide flood status</div>
+      <div class="level" id="heroLevel">—</div>
+      <div class="desc" id="heroDesc">Reading live rainfall…</div>
+      <div class="sim-flag" id="simFlag">SIMULATION — overriding live data for drill</div>
+    </div>
+    <div class="readouts">
+      <div class="ro"><b id="roRain">—</b><span>rain mm/hr</span></div>
+      <div class="ro"><b id="roNext">—</b><span>next 6h mm</span></div>
+      <div class="ro"><b id="roHigh">—</b><span>brgys on alert</span></div>
+    </div>
+  </div>
+  <div class="scan" id="scan"></div>
+</section>
+
+<div class="stale" id="stale"></div>
+
+<main>
+  <!-- LEFT: map -->
+  <div class="card" style="padding:12px">
+    <div id="map"></div>
+    <div class="legend">
+      <span><i style="background:var(--g)"></i>Normal</span>
+      <span><i style="background:var(--y)"></i>Advisory</span>
+      <span><i style="background:var(--o)"></i>Alert</span>
+      <span><i style="background:var(--r)"></i>Emergency</span>
+      <span><i style="background:var(--blue)"></i>River</span>
+    </div>
+    <p class="note">Zones are indicative, centred on barangay locations and shaded by live rainfall risk — not surveyed flood boundaries. Validate against City DRRMO records and UP NOAH hazard maps before operational use.</p>
+  </div>
+
+  <!-- RIGHT: stacked panels -->
+  <div>
+    <!-- PUBLIC PANELS -->
+    <div class="public">
+      <div class="card" style="margin-bottom:18px">
+        <h2 id="fcTitle">Rainfall — next 24 hours</h2>
+        <p class="sub" id="fcSub">Live forecast for General Santos City</p>
+        <div class="bars" id="bars"></div>
+        <div class="axis"><span>now</span><span>+6h</span><span>+12h</span><span>+18h</span><span>+24h</span></div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h2 id="brgyTitle">Barangay risk</h2>
+        <p class="sub" id="brgySub">Sorted by current risk · tap to locate</p>
+        <div class="brgy" id="brgyList"></div>
+      </div>
+
+      <button class="btn report" id="openReport">⚑ <span id="reportBtnTxt">Report flooding</span></button>
+      <p class="note" id="publicNote">This is a decision-support tool, not a substitute for official PAGASA / NDRRMC warnings. In an emergency, call your barangay or the City DRRMO.</p>
+    </div>
+
+    <!-- DRRMO PANELS -->
+    <div class="drrmo">
+      <div class="card" style="margin-bottom:18px">
+        <h2>Drill / simulation</h2>
+        <p class="sub">Override live rainfall to rehearse alert levels. Does not send anything.</p>
+        <div class="switch"><input type="checkbox" id="simToggle" /><label for="simToggle">Simulation mode</label></div>
+        <label class="fld" for="simRain">Simulated rainfall — <span id="simVal" class="mono">0</span> mm/hr</label>
+        <input type="range" id="simRain" min="0" max="60" value="0" step="1" disabled />
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h2>Sensor &amp; feed health</h2>
+        <p class="sub">Demo status — no hardware connected yet</p>
+        <div id="sensors"></div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <h2>Issue alert (drill)</h2>
+        <p class="sub">Two-person confirm in production. Here it only writes to the log.</p>
+        <label class="fld" for="aArea">Target barangay</label>
+        <select id="aArea"></select>
+        <div class="row">
+          <div><label class="fld" for="aLevel">Level</label>
+            <select id="aLevel"><option>Yellow</option><option>Orange</option><option>Red</option></select></div>
+          <div><label class="fld" for="aChan">Channel</label>
+            <select id="aChan"><option>SMS</option><option>Siren</option><option>Push</option><option>All</option></select></div>
+        </div>
+        <label class="fld" for="aMsg">Message</label>
+        <textarea id="aMsg" placeholder="Short, hazard-specific, area-focused, time-bound."></textarea>
+        <button class="btn primary" id="aSend" style="margin-top:12px">Log drill alert</button>
+      </div>
+
+      <div class="card">
+        <h2>Alert audit log</h2>
+        <p class="sub">Every alert is recorded — who, when, what</p>
+        <div class="log" id="auditLog"><div>No alerts logged yet.</div></div>
+        <button class="btn ghost" id="clearLog" style="margin-top:10px">Clear log</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  Live weather: <b>Open-Meteo</b> (no key, runs in your browser). Hazard context: <b>UP NOAH</b>, <b>PAGASA</b>. Base map: © OpenStreetMap contributors.
+  Aligns to PAGASA colour warnings &amp; NDRRMC RA 10639. Built as an open blueprint for the City of General Santos.
+</footer>
+
+<!-- REPORT MODAL -->
+<div class="modal" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="rmTitle">
+  <div class="box">
+    <h3 id="rmTitle">Report flooding</h3>
+    <p class="sub">Help responders see what's happening on the ground.</p>
+    <label class="fld">Water depth</label>
+    <div class="depths" id="depths">
+      <button data-d="Ankle" aria-pressed="false">Ankle</button>
+      <button data-d="Knee" aria-pressed="false">Knee</button>
+      <button data-d="Waist+" aria-pressed="false">Waist+</button>
+    </div>
+    <label class="fld" for="rNote">What do you see? (optional)</label>
+    <input type="text" id="rNote" placeholder="e.g. Road impassable near the bridge" />
+    <div class="row" style="margin-top:14px">
+      <button class="btn ghost" id="rCancel">Cancel</button>
+      <button class="btn report" id="rSubmit">Send report</button>
+    </div>
+    <p class="note" id="rLoc">Using map centre as location. Allow location for accuracy.</p>
+  </div>
+</div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+/* =====================================================================
+   GenSan Flood Early Warning — single-file static app
+   Live rainfall -> per-barangay risk -> map + alerts. No backend.
+   Calibrate thresholds and validate zones with the City DRRMO.
+   ===================================================================== */
+
+const CITY = { lat: 6.1128, lon: 125.1716 };
+const REFRESH_MS = 10 * 60 * 1000;
+
+/* Indicative barangay zones (approx centroids + hazard tier).
+   tier weights mirror the design doc: high-hazard areas escalate sooner. */
+const BARANGAYS = [
+  { name:"Bula",            lat:6.105, lon:125.157, tier:"high", r:1300 },
+  { name:"Calumpang",       lat:6.118, lon:125.181, tier:"high", r:1300 },
+  { name:"Dadiangas (CBD)", lat:6.113, lon:125.171, tier:"high", r:1200 },
+  { name:"Lagao",           lat:6.124, lon:125.186, tier:"high", r:1300 },
+  { name:"Buayan",          lat:6.100, lon:125.203, tier:"high", r:1300 },
+  { name:"City Heights",    lat:6.108, lon:125.175, tier:"med",  r:1100 },
+  { name:"San Isidro",      lat:6.110, lon:125.164, tier:"med",  r:1000 },
+  { name:"Labangal",        lat:6.095, lon:125.150, tier:"med",  r:1200 },
+  { name:"Apopong",         lat:6.102, lon:125.131, tier:"med",  r:1200 },
+  { name:"Fatima",          lat:6.140, lon:125.165, tier:"med",  r:1200 },
+  { name:"Conel",           lat:6.160, lon:125.150, tier:"low",  r:1300 },
+  { name:"Tambler",         lat:6.058, lon:125.096, tier:"low",  r:1400 },
+];
+const WEIGHT = { high:1.4, med:1.15, low:1.0 };
+
+const RIVERS = {
+  "Silway River":  [[125.182,6.205],[125.173,6.175],[125.168,6.150],[125.162,6.128],[125.158,6.110],[125.154,6.096]],
+  "Buayan River":  [[125.232,6.185],[125.220,6.150],[125.210,6.120],[125.203,6.100],[125.200,6.088]],
+  "Siguel River":  [[125.072,6.085],[125.082,6.065],[125.088,6.045],[125.090,6.030]],
+  "Makar/Klinan":  [[125.132,6.135],[125.130,6.118],[125.126,6.103]],
+};
+const FACILITIES = [
+  { name:"Proposed gauge — Silway mouth", lat:6.0975, lon:125.1545, kind:"gauge" },
+  { name:"Proposed gauge — Buayan",       lat:6.100,  lon:125.205,  kind:"gauge" },
+  { name:"Response anchor (CBD)",         lat:6.113,  lon:125.169,  kind:"evac"  },
+  { name:"GenSan Airport (upland)",       lat:6.058,  lon:125.096,  kind:"info"  },
+  { name:"Makar Wharf / Port",            lat:6.103,  lon:125.130,  kind:"info"  },
+];
+
+const LEVELS = { green:0, yellow:1, orange:2, red:3 };
+const LV_NAME = { green:"Normal", yellow:"Advisory", orange:"Alert", red:"Emergency" };
+const LV_COLOR = { green:"#1b8a3a", yellow:"#f2b600", orange:"#e8730c", red:"#d4302f" };
+
+const I18N = {
+  kicker:    { fil:"Kalagayan ng baha sa lungsod", ceb:"Kahimtang sa baha sa siyudad", en:"Citywide flood status" },
+  fcTitle:   { fil:"Ulan — susunod na 24 oras", ceb:"Ulan — sunod nga 24 oras", en:"Rainfall — next 24 hours" },
+  fcSub:     { fil:"Live na forecast para sa Heneral Santos", ceb:"Live nga forecast para sa General Santos", en:"Live forecast for General Santos City" },
+  brgyTitle: { fil:"Panganib bawat barangay", ceb:"Risgo matag barangay", en:"Barangay risk" },
+  brgySub:   { fil:"Inayos ayon sa panganib · pindutin upang makita", ceb:"Gihan-ay sumala sa risgo · pindota aron makita", en:"Sorted by current risk · tap to locate" },
+  reportBtn: { fil:"Mag-ulat ng baha", ceb:"Itaho ang baha", en:"Report flooding" },
+  publicNote:{ fil:"Gabay lamang ito, hindi kapalit ng opisyal na babala ng PAGASA / NDRRMC. Sa emergency, tawagan ang barangay o City DRRMO.",
+               ceb:"Giya lamang kini, dili puli sa opisyal nga pasidaan sa PAGASA / NDRRMC. Sa emergency, tawagi ang barangay o City DRRMO.",
+               en:"A decision-support tool, not a substitute for official PAGASA / NDRRMC warnings. In an emergency, call your barangay or City DRRMO." },
+  desc: {
+    green:  { fil:"Walang banta ng baha ngayon. Manatiling alerto.", ceb:"Walay hulga sa baha karon. Pagbantay gihapon.", en:"No flood threat right now. Stay aware." },
+    yellow: { fil:"Posibleng pagbaha sa mababang lugar. Maghanda.", ceb:"Posibleng pagbaha sa ubos nga dapit. Pangandam.", en:"Possible flooding in low-lying areas. Get ready." },
+    orange: { fil:"Malamang na pagbaha. Maghandang lumikas sa mataas na lugar.", ceb:"Lagmit mobaha. Pangandam mobalhin sa habog nga dapit.", en:"Flooding likely. Prepare to move to higher ground." },
+    red:    { fil:"Malubhang pagbaha. Lumikas na. Sundin ang mga awtoridad.", ceb:"Grabe nga baha. Bakwit na. Sunda ang mga opisyal.", en:"Serious flooding. Evacuate now. Follow officials." },
+  }
+};
+
+let lang = "fil";
+let state = { now:0, next6:0, hourly:[], times:[], stale:false, when:null };
+let sim = { on:false, val:0 };
+
+/* ---------------- risk maths ---------------- */
+function levelFromScore(s){ return s>=30?"red": s>=15?"orange": s>=7.5?"yellow":"green"; }
+function effectiveNow(){ return sim.on ? sim.val : state.now; }
+function brgyScore(b){
+  const w = WEIGHT[b.tier];
+  const nowAdj = effectiveNow() * w;
+  const fcastAdj = (state.next6/6) * w;
+  return Math.max(nowAdj, fcastAdj);
+}
+function computeAll(){
+  const list = BARANGAYS.map(b=>{
+    const score = brgyScore(b);
+    return { ...b, score, level: levelFromScore(score) };
+  });
+  list.sort((a,b)=> b.score - a.score);
+  const worst = list.reduce((m,b)=> LEVELS[b.level]>LEVELS[m]?b.level:m, "green");
+  const onAlert = list.filter(b=> LEVELS[b.level]>=2).length;
+  return { list, worst, onAlert };
+}
+
+/* ---------------- live fetch ---------------- */
+async function fetchLive(){
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${CITY.lat}&longitude=${CITY.lon}`+
+              `&current=precipitation,temperature_2m,wind_speed_10m&hourly=precipitation,precipitation_probability`+
+              `&forecast_days=2&timezone=Asia%2FManila`;
+  try{
+    const res = await fetch(url, { cache:"no-store" });
+    if(!res.ok) throw new Error(res.status);
+    const j = await res.json();
+    parseLive(j);
+    localStorage.setItem("gensan_live", JSON.stringify({ j, ts: Date.now() }));
+    state.stale = false;
+  }catch(e){
+    const cached = localStorage.getItem("gensan_live");
+    if(cached){ const { j, ts } = JSON.parse(cached); parseLive(j); state.stale=true; state.when=new Date(ts); }
+    else { state.stale=true; }
+  }
+  render();
+}
+function parseLive(j){
+  const cur = j.current || {};
+  state.now = +cur.precipitation || 0;
+  const H = j.hourly || {};
+  const times = H.time || [];
+  let start = times.findIndex(t => new Date(t) >= new Date(cur.time || Date.now()));
+  if(start < 0) start = 0;
+  const p = (H.precipitation||[]).slice(start, start+24);
+  state.hourly = p;
+  state.times = times.slice(start, start+24);
+  state.next6 = p.slice(0,6).reduce((a,b)=> a+(+b||0), 0);
+  if(!state.stale) state.when = new Date();
+}
+
+/* ---------------- render ---------------- */
+function render(){
+  const { list, worst, onAlert } = computeAll();
+
+  const hero = document.getElementById("hero");
+  hero.className = "hero " + worst + (sim.on ? " sim-on" : "");
+  document.getElementById("heroKicker").textContent = I18N.kicker[lang];
+  document.getElementById("heroLevel").textContent = LV_NAME[worst] + " · " + cap(worst);
+  document.getElementById("heroDesc").textContent = I18N.desc[worst][lang];
+  document.getElementById("roRain").textContent = effectiveNow().toFixed(1);
+  document.getElementById("roNext").textContent = state.next6.toFixed(0);
+  document.getElementById("roHigh").textContent = onAlert;
+
+  const u = document.getElementById("updated");
+  u.textContent = state.when ? "updated " + fmt(state.when) : "no data";
+  document.body.classList.toggle("is-stale", state.stale);
+  document.getElementById("stale").textContent =
+    "Offline or feed unreachable — showing last known reading" + (state.when ? " from "+fmt(state.when) : "") + ".";
+
+  const scan = document.getElementById("scan");
+  scan.classList.remove("tick"); void scan.offsetWidth; scan.classList.add("tick");
+
+  document.getElementById("fcTitle").textContent = I18N.fcTitle[lang];
+  document.getElementById("fcSub").textContent = I18N.fcSub[lang];
+  document.getElementById("brgyTitle").textContent = I18N.brgyTitle[lang];
+  document.getElementById("brgySub").textContent = I18N.brgySub[lang];
+  document.getElementById("reportBtnTxt").textContent = I18N.reportBtn[lang];
+  document.getElementById("publicNote").textContent = I18N.publicNote[lang];
+
+  renderBars();
+  renderBrgy(list);
+  updateMap(list);
+}
+function renderBars(){
+  const wrap = document.getElementById("bars");
+  const max = Math.max(2, ...state.hourly.map(v=>+v||0));
+  wrap.innerHTML = state.hourly.map((v,i)=>{
+    v = +v||0;
+    const h = Math.round((v/max)*100);
+    const c = v>=15?LV_COLOR.red : v>=7.5?LV_COLOR.orange : v>=2?LV_COLOR.yellow : v>0?"#3f7cc0":"transparent";
+    const t = state.times[i] ? new Date(state.times[i]).getHours()+":00" : "";
+    return `<div class="b" title="${t} · ${v.toFixed(1)} mm"><i style="height:${h}%;background:${c}"></i></div>`;
+  }).join("");
+}
+function renderBrgy(list){
+  const el = document.getElementById("brgyList");
+  el.innerHTML = list.map((b,i)=>`
+    <button class="chip ${b.level}" data-i="${i}" data-lat="${b.lat}" data-lon="${b.lon}">
+      <span><span class="nm">${b.name}</span><br><span class="tier">${b.tier} hazard</span></span>
+      <span class="rt"><span class="lw">${LV_NAME[b.level].toUpperCase()}</span><br>${b.score.toFixed(1)} mm/hr</span>
+    </button>`).join("");
+  el.querySelectorAll(".chip").forEach(c=>c.addEventListener("click",()=>{
+    map && map.flyTo({ center:[+c.dataset.lon, +c.dataset.lat], zoom:13.5 });
+  }));
+}
+const cap = s => s.charAt(0).toUpperCase()+s.slice(1);
+const fmt = d => d.toLocaleTimeString("en-PH",{hour:"2-digit",minute:"2-digit"});
+
+/* ---------------- map ---------------- */
+let map, mapReady=false;
+function circle(lon,lat,rMeters,pts=46){
+  const coords=[], dx=rMeters/(111320*Math.cos(lat*Math.PI/180)), dy=rMeters/110540;
+  for(let i=0;i<=pts;i++){ const t=(i/pts)*2*Math.PI; coords.push([lon+dx*Math.cos(t), lat+dy*Math.sin(t)]); }
+  return coords;
+}
+function brgyGeoJSON(list){
+  return { type:"FeatureCollection", features:list.map(b=>({
+    type:"Feature",
+    properties:{ name:b.name, tier:b.tier, level:b.level, score:+b.score.toFixed(1) },
+    geometry:{ type:"Polygon", coordinates:[ circle(b.lon,b.lat,b.r) ] }
+  }))};
+}
+function initMap(){
+  map = new maplibregl.Map({
+    container:"map",
+    style:{ version:8,
+      sources:{ osm:{ type:"raster", tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize:256, attribution:"© OpenStreetMap contributors" } },
+      layers:[{ id:"osm", type:"raster", source:"osm" }] },
+    center:[CITY.lon, CITY.lat], zoom:11.4, attributionControl:true
+  });
+  map.addControl(new maplibregl.NavigationControl({showCompass:false}), "top-right");
+  map.on("load", ()=>{
+    map.addSource("brgy", { type:"geojson", data:brgyGeoJSON(computeAll().list) });
+    map.addLayer({ id:"brgy-fill", type:"fill", source:"brgy",
+      paint:{ "fill-color":["match",["get","level"],"red",LV_COLOR.red,"orange",LV_COLOR.orange,"yellow",LV_COLOR.yellow,LV_COLOR.green],
+              "fill-opacity":0.34 } });
+    map.addLayer({ id:"brgy-line", type:"line", source:"brgy",
+      paint:{ "line-color":["match",["get","level"],"red",LV_COLOR.red,"orange",LV_COLOR.orange,"yellow",LV_COLOR.yellow,LV_COLOR.green],
+              "line-width":1.5 } });
+
+    map.addSource("rivers", { type:"geojson", data:{ type:"FeatureCollection",
+      features:Object.entries(RIVERS).map(([name,c])=>({ type:"Feature", properties:{name}, geometry:{type:"LineString",coordinates:c} })) } });
+    map.addLayer({ id:"rivers", type:"line", source:"rivers",
+      paint:{ "line-color":"#3f7cc0", "line-width":2.4, "line-opacity":0.9 } });
+
+    FACILITIES.forEach(f=>{
+      const col = f.kind==="gauge"?"#122231":f.kind==="evac"?"#1b8a3a":"#7d8da0";
+      const el=document.createElement("div");
+      el.style.cssText=`width:13px;height:13px;border-radius:50%;background:${col};border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)`;
+      new maplibregl.Marker({element:el}).setLngLat([f.lon,f.lat])
+        .setPopup(new maplibregl.Popup({offset:12}).setHTML(`<div class="pop"><b>${f.name}</b></div>`)).addTo(map);
+    });
+
+    map.on("click","brgy-fill",(e)=>{
+      const p=e.features[0].properties;
+      new maplibregl.Popup({offset:8}).setLngLat(e.lngLat)
+        .setHTML(`<div class="pop"><b>${p.name}</b><span class="tier">${p.tier} hazard zone</span>
+          <div class="lvl" style="color:${LV_COLOR[p.level]}">${LV_NAME[p.level]} — ${p.score} mm/hr</div></div>`).addTo(map);
+    });
+    map.on("mouseenter","brgy-fill",()=>map.getCanvas().style.cursor="pointer");
+    map.on("mouseleave","brgy-fill",()=>map.getCanvas().style.cursor="");
+    mapReady=true; updateMap(computeAll().list);
+    renderReports();
+  });
+}
+function updateMap(list){ if(mapReady && map.getSource("brgy")) map.getSource("brgy").setData(brgyGeoJSON(list)); }
+
+/* ---------------- community reports ---------------- */
+let reportMarkers=[];
+function getReports(){ try{ return JSON.parse(localStorage.getItem("gensan_reports")||"[]"); }catch(e){ return []; } }
+function renderReports(){
+  if(!mapReady) return;
+  reportMarkers.forEach(m=>m.remove()); reportMarkers=[];
+  getReports().forEach(r=>{
+    const el=document.createElement("div");
+    el.style.cssText="width:16px;height:16px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#d4302f;border:2px solid #fff";
+    const m=new maplibregl.Marker({element:el}).setLngLat([r.lon,r.lat])
+      .setPopup(new maplibregl.Popup({offset:14}).setHTML(`<div class="pop"><b>Resident report</b>Depth: ${r.depth}<br>${r.note||""}<br><span class="tier">${new Date(r.ts).toLocaleString("en-PH")}</span></div>`)).addTo(map);
+    reportMarkers.push(m);
+  });
+}
+
+/* ---------------- DRRMO panels ---------------- */
+function renderSensors(){
+  const now=Date.now();
+  const data=[
+    {n:"Silway river gauge",  s:"ok",   m:2},
+    {n:"Buayan river gauge",  s:"ok",   m:4},
+    {n:"CBD rain gauge",      s:"warn", m:38},
+    {n:"PAGASA PANaHON feed", s:"ok",   m:9},
+    {n:"Satellite (GPM/Open-Meteo)", s: state.stale?"off":"ok", m: state.stale?60:1},
+  ];
+  document.getElementById("sensors").innerHTML = data.map(d=>`
+    <div class="sensor"><span class="dot ${d.s}"></span>${d.n}
+    <span class="ls">${d.s==="off"?"no signal":(d.m+"m ago")}</span></div>`).join("");
+}
+function renderAreaSelect(){
+  document.getElementById("aArea").innerHTML =
+    '<option>All barangays</option>'+BARANGAYS.map(b=>`<option>${b.name}</option>`).join("");
+}
+function getAudit(){ try{ return JSON.parse(localStorage.getItem("gensan_audit")||"[]"); }catch(e){ return []; } }
+function renderAudit(){
+  const a=getAudit();
+  document.getElementById("auditLog").innerHTML = a.length? a.map(x=>
+    `<div>${new Date(x.ts).toLocaleString("en-PH")} · ${x.level.toUpperCase()} · ${x.area} · ${x.chan} — "${x.msg||""}"</div>`).join("")
+    : "<div>No alerts logged yet.</div>";
+}
+
+/* ---------------- events ---------------- */
+function setLang(l){
+  lang=l;
+  document.querySelectorAll(".lang button").forEach(b=>b.setAttribute("aria-pressed", b.dataset.lang===l));
+  render();
+}
+document.querySelectorAll(".lang button").forEach(b=>b.addEventListener("click",()=>setLang(b.dataset.lang)));
+
+document.getElementById("vPublic").addEventListener("click",()=>switchView("public"));
+document.getElementById("vDrrmo").addEventListener("click",()=>switchView("drrmo"));
+function switchView(v){
+  document.body.className = "view-"+v;
+  document.getElementById("vPublic").setAttribute("aria-pressed", v==="public");
+  document.getElementById("vDrrmo").setAttribute("aria-pressed", v==="drrmo");
+  if(v==="drrmo"){ renderSensors(); renderAreaSelect(); renderAudit(); }
+  setTimeout(()=>map && map.resize(), 60);
+}
+
+document.getElementById("simToggle").addEventListener("change",e=>{
+  sim.on=e.target.checked;
+  document.getElementById("simRain").disabled=!sim.on;
+  render();
+});
+document.getElementById("simRain").addEventListener("input",e=>{
+  sim.val=+e.target.value; document.getElementById("simVal").textContent=sim.val; render();
+});
+
+document.getElementById("aSend").addEventListener("click",()=>{
+  const rec={ ts:Date.now(),
+    area:document.getElementById("aArea").value,
+    level:document.getElementById("aLevel").value,
+    chan:document.getElementById("aChan").value,
+    msg:document.getElementById("aMsg").value.trim() };
+  const a=getAudit(); a.unshift(rec); localStorage.setItem("gensan_audit",JSON.stringify(a.slice(0,50)));
+  renderAudit(); document.getElementById("aMsg").value="";
+  document.getElementById("aSend").textContent="Logged ✓";
+  setTimeout(()=>document.getElementById("aSend").textContent="Log drill alert",1400);
+});
+document.getElementById("clearLog").addEventListener("click",()=>{
+  localStorage.removeItem("gensan_audit"); renderAudit();
+});
+
+/* report modal */
+let depth=null;
+const modal=document.getElementById("reportModal");
+document.getElementById("openReport").addEventListener("click",()=>{
+  modal.classList.add("open");
+  if(navigator.geolocation) navigator.geolocation.getCurrentPosition(
+    p=>{ window._rloc=[p.coords.longitude,p.coords.latitude]; document.getElementById("rLoc").textContent="Location ready ✓"; },
+    ()=>{ window._rloc=null; }, {timeout:6000});
+});
+document.getElementById("rCancel").addEventListener("click",()=>modal.classList.remove("open"));
+modal.addEventListener("click",e=>{ if(e.target===modal) modal.classList.remove("open"); });
+document.querySelectorAll("#depths button").forEach(b=>b.addEventListener("click",()=>{
+  depth=b.dataset.d;
+  document.querySelectorAll("#depths button").forEach(x=>x.setAttribute("aria-pressed", x===b));
+}));
+document.getElementById("rSubmit").addEventListener("click",()=>{
+  const loc = window._rloc || [CITY.lon, CITY.lat];
+  const rec={ lon:loc[0], lat:loc[1], depth:depth||"Unspecified",
+              note:document.getElementById("rNote").value.trim(), ts:Date.now() };
+  const a=getReports(); a.unshift(rec); localStorage.setItem("gensan_reports",JSON.stringify(a.slice(0,100)));
+  renderReports(); modal.classList.remove("open");
+  document.getElementById("rNote").value=""; depth=null;
+  document.querySelectorAll("#depths button").forEach(x=>x.setAttribute("aria-pressed","false"));
+});
+
+/* ---------------- boot ---------------- */
+initMap();
+fetchLive();
+setInterval(fetchLive, REFRESH_MS);
+
+if("serviceWorker" in navigator && location.protocol==="https:"){
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+}
+</script>
+</body>
+</html>
